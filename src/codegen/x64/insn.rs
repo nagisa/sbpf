@@ -295,9 +295,8 @@ pub(in crate::codegen) fn bpf_insn<G: Generator + ?Sized>(out: &mut G) {
                 ebpf::BPF_ALU64_STORE => Width::W64,
                 _ => Width::W32,
             };
-            let helper = SupportingCode::get().divide.get_unsigned(div_op, width, dst, src);
-            load_next_insn_addr(out);
-            invoke_support(out, helper);
+            let helper = SupportingCode::get().divide.get_unsigned(div_op, width);
+            invoke_divide(out, helper, dst, Some(src));
         }
         #[rustfmt::skip]
         ebpf::UDIV32_REG |
@@ -312,9 +311,8 @@ pub(in crate::codegen) fn bpf_insn<G: Generator + ?Sized>(out: &mut G) {
                 ebpf::UDIV64_REG | ebpf::UREM64_REG => Width::W64,
                 _ => Width::W32,
             };
-            let helper = SupportingCode::get().divide.get_unsigned(div_op, width, dst, src);
-            load_next_insn_addr(out);
-            invoke_support(out, helper);
+            let helper = SupportingCode::get().divide.get_unsigned(div_op, width);
+            invoke_divide(out, helper, dst, Some(src));
         }
         ebpf::DIV32_IMM if !version.enable_pqr() => {
             x64asm!(out; mov WTEMP, DWORD REL32_IMM);
@@ -456,14 +454,9 @@ pub(in crate::codegen) fn bpf_insn<G: Generator + ?Sized>(out: &mut G) {
                 }
                 _ => Width::W32,
             };
-            let divide = &SupportingCode::get().divide;
-            let helper = if (op & ebpf::BPF_X) == ebpf::BPF_X {
-                divide.get_signed(div_op, width, dst, src)
-            } else {
-                divide.get_signed_imm(div_op, width, dst)
-            };
-            load_next_insn_addr(out);
-            invoke_support(out, helper);
+            let helper = SupportingCode::get().divide.get_signed(div_op, width);
+            let divisor = ((op & ebpf::BPF_X) == ebpf::BPF_X).then_some(src);
+            invoke_divide(out, helper, dst, divisor);
         }
 
         ebpf::JEQ32_REG
@@ -900,6 +893,34 @@ fn invoke_support<G: Generator + ?Sized>(out: &mut G, support_addr: u32) {
         ; mov eax, DWORD support_addr as i32
         ; call rax
         ; pop RINSN
+    );
+}
+
+/// Divide `dst` by `divisor` (or by the immediate) with one of the
+/// [`DivideHelpers`](supporting_code::DivideHelpers) at `support_addr`.
+fn invoke_divide<G: Generator + ?Sized>(
+    out: &mut G,
+    support_addr: u32,
+    dst: Reg,
+    divisor: Option<Reg>,
+) {
+    load_next_insn_addr(out);
+    x64asm!(out
+        ;; const { assert!(RINSN == RAX && RTEMP == RCX && RMETER == RDX) }
+        ; push rax
+        ; push rcx
+        ; push rdx
+        ; mov rax, Rq(dst)
+        ;;  match divisor {
+            Some(divisor) => x64asm!(out; mov rcx, Rq(divisor)),
+            None => x64asm!(out; movsxd rcx, DWORD [rcx - 4]),
+        }
+        ; mov edx, DWORD support_addr as i32
+        ; call rdx
+        ; mov Rq(dst), rax
+        ; pop rdx
+        ; pop rcx
+        ; pop rax
     );
 }
 

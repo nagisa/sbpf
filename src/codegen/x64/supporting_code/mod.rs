@@ -318,9 +318,11 @@ mod tests {
     use crate::program::SBPFVersion;
 
     fn contains_address(code: &[u8], address: u32) -> bool {
-        // `mov eax, imm32`, see `invoke_support`.
-        let mov = [&[0xb8][..], &address.to_le_bytes()].concat();
-        code.windows(mov.len()).any(|window| window == mov)
+        // `mov eax, imm32` or `mov edx, imm32`, see `invoke_support` and `invoke_divide`.
+        [0xb8, 0xba].iter().any(|&mov| {
+            let mov = [&[mov][..], &address.to_le_bytes()].concat();
+            code.windows(mov.len()).any(|window| window == mov)
+        })
     }
 
     fn template_opcode(op: u8, dst: u8, src: u8) -> TemplateOpcode {
@@ -341,9 +343,7 @@ mod tests {
             template_opcode(op, 1, 2)
         };
         let call_imm = template_opcode(ebpf::CALL_IMM, 0, 0);
-        let divide_helper = supports
-            .divide
-            .get_unsigned(DivOp::Div, Width::W64, Reg(1), Reg(2));
+        let divide_helper = supports.divide.get_unsigned(DivOp::Div, Width::W64);
         for (version, call_imm_helper) in [
             (SBPFVersion::V0, supports.v0v1v2_call_imm),
             (SBPFVersion::V1, supports.v0v1v2_call_imm),
